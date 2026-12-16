@@ -8,7 +8,12 @@
 
 name: Related Tools Comparison
 
-on: [workflow_dispatch]
+on:
+  workflow_dispatch:
+    inputs:
+      tools:
+        description: 'JSON list of tools to run'
+        default: '["uninstrumented", "cimonitor", "workflow-telemetry", "scalene"]'
 
 jobs:
   profile:
@@ -18,7 +23,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        tool: [uninstrumented, cimonitor, workflow-telemetry, scalene]
+        tool: ${{ fromJSON(inputs.tools) }}
         rep: [1, 2, 3]
     steps:
       - name: Collect Workflow Telemetry
@@ -44,6 +49,22 @@ jobs:
       - name: Install Scalene
         if: matrix.tool == 'scalene'
         run: pip install scalene==2.4.0
+
+      # CIMonitor needs execsnoop-bpfcc/opensnoop-bpfcc; on the Dec 2026
+      # ubuntu-latest image they fail to start, so print diagnostics and
+      # (re)install BCC if the probe does not come up.
+      - name: Check BCC tools for CIMonitor
+        if: matrix.tool == 'cimonitor'
+        run: |
+          echo "kernel=$(uname -r) image=$ImageOS/$ImageVersion"; . /etc/os-release; echo "$PRETTY_NAME"
+          which execsnoop-bpfcc opensnoop-bpfcc bpftrace || true
+          probe() { sudo timeout -s INT 20 execsnoop-bpfcc -qtx --max-args 5 2>&1 | head -5; }
+          out=$(probe); echo "probe1: $out"
+          if ! echo "$out" | grep -q PCOMM; then
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq bpfcc-tools "linux-headers-$(uname -r)" || sudo apt-get install -y -qq bpfcc-tools
+            out=$(probe); echo "probe2: $out"
+          fi
 
       - uses: avishak-umd/CIMonitor@main
         if: matrix.tool == 'cimonitor'
