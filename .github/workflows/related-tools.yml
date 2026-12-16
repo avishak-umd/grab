@@ -1,0 +1,87 @@
+# DyPyBench #1 (grab) — run the same test command uninstrumented and under
+# CIMonitor, workflow-telemetry-action (step/process level) and Scalene
+# (code level), 3 repetitions each, so overhead and captured data can be
+# compared side by side. DynaPyt results come from "DynaPyt vs CIMonitor".
+#
+# workflow_dispatch only, so adding this file does not start the other
+# workflows' long runs.
+
+name: Related Tools Comparison
+
+on: [workflow_dispatch]
+
+jobs:
+  profile:
+    name: ${{ matrix.tool }} (rep ${{ matrix.rep }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    strategy:
+      fail-fast: false
+      matrix:
+        tool: [uninstrumented, cimonitor, workflow-telemetry, scalene]
+        rep: [1, 2, 3]
+    steps:
+      - name: Collect Workflow Telemetry
+        if: matrix.tool == 'workflow-telemetry'
+        uses: step-security/workflow-telemetry-action@v2
+        with:
+          proc_trace_table_show: "true"
+          comment_on_pr: "false"
+
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+
+      - name: Install dependencies
+        run: |
+          pip install --upgrade pip
+          pip install -r requirements_dev.txt
+          pip install -e .
+          pip install pytest pytest-timeout
+
+      - name: Install Scalene
+        if: matrix.tool == 'scalene'
+        run: pip install scalene==2.4.0
+
+      - uses: avishak-umd/CIMonitor@main
+        if: matrix.tool == 'cimonitor'
+        with:
+          profiler: "setprofile"
+
+      - name: Run test suite
+        if: matrix.tool != 'scalene'
+        timeout-minutes: 350
+        run: |
+          timeout -s INT -k 1200 325m python runtest.py --test-all --network-service=threaded --grab-transport=urllib3 2>&1 | tee pytest-output.log || true
+
+      - name: Run test suite (Scalene)
+        if: matrix.tool == 'scalene'
+        timeout-minutes: 350
+        run: |
+          timeout -s INT -k 1200 325m scalene run -o scalene-profile.json runtest.py --- --test-all --network-service=threaded --grab-transport=urllib3 2>&1 | tee pytest-output.log || true
+          scalene view --cli scalene-profile.json > scalene-report.txt 2>&1 || true
+
+      - name: Upload test log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-log-grab-${{ matrix.tool }}-${{ matrix.rep }}
+          path: pytest-output.log
+
+      - name: Upload Scalene profile
+        if: always() && matrix.tool == 'scalene'
+        uses: actions/upload-artifact@v4
+        with:
+          name: scalene-grab-${{ matrix.rep }}
+          path: |
+            scalene-profile.json
+            scalene-report.txt
+
+      - name: Upload CIntent Artifacts
+        if: always() && matrix.tool == 'cimonitor'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.CINTENT_ARTIFACT_NAME }}
+          path: ${{ env.CINTENT_LOGS }}
