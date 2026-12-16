@@ -14,11 +14,14 @@ on:
       tools:
         description: 'JSON list of tools to run'
         default: '["uninstrumented", "cimonitor", "workflow-telemetry", "scalene"]'
+      runner:
+        description: 'Runner image (CIMonitor BCC tools break on ubuntu-latest = 26.04 / kernel 7.0)'
+        default: 'ubuntu-24.04'
 
 jobs:
   profile:
     name: ${{ matrix.tool }} (rep ${{ matrix.rep }})
-    runs-on: ubuntu-latest
+    runs-on: ${{ inputs.runner }}
     timeout-minutes: 360
     strategy:
       fail-fast: false
